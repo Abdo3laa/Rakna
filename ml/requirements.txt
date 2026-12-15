@@ -1,0 +1,13 @@
+filterpy==1.4.5
+Flask==3.1.2
+numpy==2.4.0
+paho_mqtt==2.1.0
+scipy==1.16.3
+ultralytics==8.3.248
+cloudinary
+psutil
+Pillow
+opencv-python
+python-bidi
+arabic-reshaper
+python-dotenv

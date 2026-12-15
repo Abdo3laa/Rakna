@@ -1,0 +1,222 @@
+import type { Job } from "bullmq";
+import { HANDLE_GATE_EXIT_EMIT } from "../../constants/constants.js";
+import { getEmitter } from "../../db&init/redisWorkerEmitterWithClient.js";
+import { ParkingSessionStatus, paymentMethod, TransactionStatus, type ParkingSession } from "../../generated/prisma/client.js"; // ⬅️ استيراد ParkingSessionStatus
+import { Alert } from "../../mongo_Models/alert.js"; // ⬅️ استيراد Alert
+import { prisma } from "../../routes/prsimaForRouters.js";
+import { AlertSeverity, AlertType } from "../../types/parkingEventTypes.js"; // ⬅️ استيراد أنواع Alert
+import { getMQTTClient_IN_WORKER } from "../../workers/consumer.js";
+import { normalizePlate } from "../../utils/plateNormalizer.js";
+
+
+export const handleGateExitRequest = async (job: Job) => {
+    const { requestId, gate = "gate2", reason: incomingReason, command } = job.data;
+
+
+    const plateNumber = normalizePlate(job.data.plateNumber);
+
+    // ⬅️ القيمة الافتراضية بقت الرفض (أكثر أمانًا)
+    let decision = 'DENY_EXIT';
+    let reason = 'UNHANDLED_ERROR';
+    let message: string | null = null;
+    let jobStatus: object = { success: false, decision, reason, plateNumber };
+    let targetUserId: number | null = null
+    let targetSession: null | ParkingSession = null
+    const mqttClient = await getMQTTClient_IN_WORKER();
+    const Emitter = getEmitter();
+    const responseTopic = `garage/gate/event/response`;
+
+
+    if (incomingReason === "ADMIN_OVERRIDE") {
+        decision = command === "OPEN" ? "ALLOW_EXIT" : "DENY_EXIT";
+        reason = "ADMIN_OVERRIDE";
+        message = `Gate ${command} command issued by admin.`;
+        jobStatus = { success: true, decision, reason, message };
+        console.log("got an Admin event to gate ", gate, "to", command, "applying...");
+
+        // روح للـ finally على طول
+        const responsePayload = JSON.stringify({
+            requestId, decision, gate, reason, message, plateNumber,
+            timestamp: new Date().toISOString(),
+        });
+        mqttClient.publish(responseTopic, responsePayload);
+        return jobStatus;
+    }
+
+    if (!plateNumber && incomingReason !== "ADMIN_OVERRIDE") {
+        reason = 'INVALID_PLATE_FORMAT';
+        throw new Error('Plate number is null or could not be normalized');
+    }
+
+    try {
+        if (!plateNumber) {
+    reason = 'INVALID_PLATE_FORMAT';
+    throw new Error('Plate number is null or could not be normalized');
+}
+        const vehicle = await prisma.vehicle.findUnique({
+            where: { plate: plateNumber }
+        });
+
+        if (!vehicle) {
+            reason = 'VEHICLE_NOT_FOUND';
+            message = `Vehicle ${plateNumber} not found in system.`;
+            throw new Error(message);
+        }
+
+        // --- ⬇️ تعديل 1: البحث بـ entryTime ⬇️ ---
+        // هات "آخر جلسة بدأت" للعربية دي، بغض النظر عن حالتها
+        const lastSession = await prisma.parkingSession.findFirst({
+            where: { vehicleId: vehicle.id },
+            orderBy: { entryTime: 'desc' } // ⬅️ هات آخر واحدة "بدأت"
+        });
+        // --- ⬆️ نهاية التعديل ⬆️ ---
+
+        if (!lastSession) {
+            reason = 'NO_SESSION_FOUND';
+            message = `No sessions found for vehicle ${plateNumber}.`;
+            throw new Error(message);
+        }
+
+        targetSession = lastSession;
+        targetUserId = targetSession.userId;
+
+
+
+
+        // --- ⬇️ تعديل 2: التعامل مع "السباق" ⬇️ ---
+        // 2. هل الجلسة دي لسه نشطة؟
+        if (lastSession.status === ParkingSessionStatus.ACTIVE) {
+            // ده معناه إن العربية وصلت البوابة "قبل" ما الـ handleSlotExit يشتغل
+            console.warn(`RACE CONDITION: Car ${plateNumber} at gate, but session ${lastSession.id} is still ACTIVE. Telling gate to wait.`);
+
+            decision = 'DENY_EXIT'; // 🛑
+            reason = 'SESSION_STILL_PROCESSING';
+            message = "Processing exit... Please wait 10 seconds.";
+
+            jobStatus = { success: true, decision, message, reason };
+            // اخرج بدري، الـ finally هيبعت الرد
+            return jobStatus;
+        }
+        // --- ⬆️ نهاية الإضافة ⬆️ ---
+
+
+        // 3. لو الكود وصل هنا، يبقى الـ handleSlotExit خلص شغله (السيشن COMPLETED)
+        const paymentTransaction = await prisma.paymentTransaction.findFirst({
+            where: { parkingSessionId: lastSession.id },
+            orderBy: { createdAt: 'desc' }
+        });
+
+        if (!paymentTransaction) {
+            reason = 'PAYMENT_TRANSACTION_MISSING';
+            message = `Critical Error: Session ${lastSession.id} is COMPLETED but has NO payment transaction!`;
+            // (إرسال تنبيه للنظام)
+            await Alert.create({
+                alert_type: AlertType.SUSPICIOUS_ACTIVITY,
+                title: 'Missing Payment Transaction',
+                description: message,
+                severity: AlertSeverity.CRITICAL,
+                details: { sessionId: lastSession.id, plateNumber }
+            });
+            throw new Error(message);
+        }
+
+        // 4. خد القرار النهائي (اللوجيك بتاعك سليم هنا)
+        const status = paymentTransaction.transactionStatus;
+
+        if (status === TransactionStatus.COMPLETED) {
+            console.log(`Payment for ${lastSession.id} is COMPLETED. Opening gate.`);
+            decision = 'ALLOW_EXIT';
+            reason = 'PAYMENT_COMPLETED';
+            message = 'Payment confirmed. Thank you!';
+        }
+        else if (status === TransactionStatus.UNPAID_EXIT) {
+            console.log(`Payment for ${lastSession.id} is UNPAID_EXIT. Opening gate (Blacklisted).`);
+            decision = 'ALLOW_EXIT';
+            reason = 'PAYMENT_FAILED_BLACKLISTED';
+            message = 'Gate opening. Unpaid balance recorded. Please check your app/SMS.';
+        }
+        else if (status === TransactionStatus.PENDING && lastSession.paymentType === paymentMethod.CASH) {
+            console.log(`Payment for ${lastSession.id} is PENDING (CASH). Gate REMAINS CLOSED.`);
+            decision = 'DENY_EXIT';
+            reason = 'CASH_PAYMENT_PENDING';
+            message = 'Cash payment required. Please wait for the attendant.';
+        }
+        else if (status === TransactionStatus.PENDING && lastSession.paymentType === paymentMethod.CARD) {
+            // (دي حالة "سباق" تانية لو الـ paymentWorker هو اللي اتأخر)
+            console.warn(`Payment for ${lastSession.id} is ${status} (CARD). Opening gate (Trusting worker).`);
+            decision = 'ALLOW_EXIT';
+            reason = 'PAYMENT_PROCESSING_CARD';
+            message = 'Payment processing... Gate opening.';
+        }
+
+        else if (status === TransactionStatus.CANCELLED) {
+            // (الأدمن لغاها)
+            console.log(`Payment for ${lastSession.id} was CANCELLED. Opening gate.`);
+            decision = 'ALLOW_EXIT';
+            reason = 'SESSION_CANCELLED';
+            message = 'Session was cancelled by administration.';
+        }
+
+        else {
+            console.log(`WEIRD STATE: Job ${job.id}, Status: ${status}, Method: ${lastSession.paymentType}`);
+            decision = 'DENY_EXIT';
+            reason = 'UNKNOWN_PAYMENT_STATUS';
+            message = 'Unknown payment status. Please contact support.';
+        }
+
+
+        if (decision === 'ALLOW_EXIT' && targetSession.id) {
+            await prisma.parkingSession.update({
+                where: { id: targetSession.id as any },
+                data: {
+                    status: ParkingSessionStatus.COMPLETED,
+                }
+            });
+            console.log(`✅ Session ${targetSession.id} formally CLOSED (COMPLETED).`);
+        }
+
+        jobStatus = { success: true, decision, message, reason };
+
+    } catch (err: any) {
+        console.error(`error happend while processing exit gate for job ${job.id}: ${err.message}`);
+
+        // لو القرار لسه متغيرش، خليه بالخطأ
+        if (decision === 'DENY_EXIT' && reason === 'UNHANDLED_ERROR') {
+            decision = 'DENY_EXIT';
+            reason = 'INTERNAL_SERVER_ERROR';
+            message = err.message; // رجع رسالة الخطأ
+        }
+        jobStatus = { success: false, error: err.message, decision, reason, message };
+
+    } finally {
+        // ... (نفس الـ finally بلوك بتاع إرسال MQTT) ...
+        const responsePayload = JSON.stringify({
+            requestId,
+            decision,
+            gate,
+            reason,
+            message,
+            plateNumber,
+            timestamp: new Date().toISOString(),
+        });
+
+        console.log(`📢 Publishing final decision to topic garage/gate/event/response`, responsePayload);
+        mqttClient.publish(`garage/gate/event/response`, responsePayload);
+
+
+
+        if (targetUserId) {
+            Emitter.to(`user_${targetUserId}`).emit(HANDLE_GATE_EXIT_EMIT, {
+                decision,
+                reason,
+                message,
+                sessionId: targetSession?.id,
+                plateNumber
+            });
+            console.log(`📡 Socket emitted to user ${targetUserId} with decision: ${decision}`);
+        }
+
+
+        return jobStatus;
+    }
+}

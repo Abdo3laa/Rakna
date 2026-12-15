@@ -84,4 +84,3 @@ Metrics in the project materials are reported project results. The available sou
 ## Acknowledgment
 
 Rakna was developed as a team graduation project. This repository consolidates the Raspberry Pi ML service, frontend, and backend into one reviewable project layout.
-

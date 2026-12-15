@@ -1,0 +1,68 @@
+name: Continuous Integration Pipeline
+
+# يتم تشغيل هذا الـ Workflow عند كل دفع (Push) إلى الفروع الرئيسية وعند فتح أو تحديث Pull Request.
+on:
+  push:
+    branches: [ "master", "develop" ]
+  pull_request:
+    branches: [ "master", "develop" ]
+    types: [opened, synchronize, reopened]
+
+jobs:
+  # 1. مرحلة التحقق من الكود والجودة الأساسية
+  lint-and-build:
+    name: Code Quality & Build Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Dependencies
+        run: npm ci
+
+      # 🚨 مهمة: توليد Prisma Client
+      # نضمن وجود الكود المُنشأ (حتى لو تم نسيانه في الرفع)
+      - name: Generate Prisma Client
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: npx prisma generate
+
+
+
+      # 🛠️ التحقق من الترجمة والبناء (Typescript Build)
+      # هذا يضمن عدم وجود أخطاء في الـ Types
+      - name: Run TypeScript Build
+        run: npm run build
+
+
+
+  # 2. مرحلة SonarCloud (لتحليل الأمن والجودة المتقدمة)
+  sonarcloud:
+    name: SonarCloud Security Analysis
+    runs-on: ubuntu-latest
+    needs: [lint-and-build] # ⬅️ لا تُشغل SonarCloud إلا إذا نجحت مرحلة الـ Build
+    
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # مطلوب بواسطة SonarCloud للحصول على سجل Git كامل
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarcloud-github-action@v2.2.0
+        env:
+          # Token للحساب الخاص بك في SonarCloud
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }} 
+          # هذا هو المفتاح المخصص لمشروعك في SonarCloud (يجب إعداده مسبقاً)
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} 
+        with:
+          # هذا يجب أن يتطابق مع مفتاح المشروع في SonarCloud
+          projectKey: 'blaxinoss'
+          # اسم المنظمة في SonarCloud
+          organization: 'Abdullah'

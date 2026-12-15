@@ -1,0 +1,61 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local secrets and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crt
+*.cer
+*.p12
+*_private.pem
+*_key.pem
+id_rsa
+id_ed25519
+secrets/
+certs/
+**/certs/
+.source-review/
+*.zip
+output/
+github-profile/
+google-services.json
+GoogleService-Info.plist
+
+# Local runtime output and databases
+*.log
+*.db
+*.sqlite
+*.sqlite3
+logs/
+outputs/
+runs/
+checkpoints/
+local_vids/
+raw/
+uploads/
+buffer.db
+state.json
+
+# Model artifacts are large and should be added only with an explicit hosting plan
+*.pt
+*.pth
+*.onnx
+*.h5
+*.weights
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

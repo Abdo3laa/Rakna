@@ -1,8 +1,22 @@
 # Rakna - Smart Parking and Vehicle Intelligence
 
+**Computer vision · Edge inference · IoT · Full-stack integration**
+
+[ML pipeline](docs/ML_PIPELINE.md) · [Backend setup](backend/README.md) · [Mobile setup](frontend/README.md) · [Raspberry Pi setup](ml/README.md)
+
 Rakna is an IoT smart-parking graduation project that connects mobile reservations, license-plate recognition, gate authorization, live garage tracking, and parking-session management. The system was built across a React Native app, a TypeScript backend, and Raspberry Pi computer-vision services.
 
 **My role:** Machine Learning Team Lead. I led the computer-vision pipeline and coordinated the interface between edge inference, MQTT events, and backend parking sessions.
+
+## At a glance
+
+| Area | Implementation |
+| --- | --- |
+| Contribution | ML Team Lead for the graduation project |
+| Recognition | Plate localization and character OCR at the gate |
+| Tracking | Garage vehicle detector, SORT, entry-line association, and parking mask |
+| Integration | MQTT events, reservations, access decisions, and parking sessions |
+| Reported result | >95% plate-recognition accuracy; evaluation details below |
 
 ## Project highlights
 

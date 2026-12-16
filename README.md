@@ -8,6 +8,12 @@ Rakna is an IoT smart-parking graduation project that connects mobile reservatio
 
 **My role:** Machine Learning Team Lead. I led the computer-vision pipeline and coordinated the interface between edge inference, MQTT events, and backend parking sessions.
 
+## One-minute explainer
+
+[![Rakna animated system walkthrough](docs/media/Rakna-preview.png)](docs/media/Rakna-60s-Explainer.mp4)
+
+[Watch or download the 60-second video](https://github.com/Abdo3laa/Rakna/raw/refs/heads/main/docs/media/Rakna-60s-Explainer.mp4). English on-screen explanations, 720p, 30 fps. This silent animated walkthrough illustrates the system workflow; it is not footage of a running deployment.
+
 ## At a glance
 
 | Area | Implementation |
